@@ -4,7 +4,7 @@ import type { AuditLog, RoomType, Shift, User } from '../types';
 import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet } from '../ui';
-import { ROLE_LABEL, dowLabel, fmtDateTime, fmtTime, isoDateVn, money, vnToIso } from '../format';
+import { ROLE_LABEL, ROOM_STATUS, dowLabel, fmtDateTime, fmtTime, isoDateVn, money, vnToIso } from '../format';
 import { colors } from '../theme';
 
 interface Summary {
@@ -101,7 +101,7 @@ export function DashboardScreen() {
   );
 }
 
-type Tab = 'users' | 'shifts' | 'prices' | 'audit';
+type Tab = 'users' | 'rooms' | 'shifts' | 'prices' | 'audit';
 
 export function AdminScreen() {
   const [tab, setTab] = useState<Tab>('users');
@@ -109,11 +109,13 @@ export function AdminScreen() {
     <Screen pad>
       <Row style={{ flexWrap: 'wrap' }}>
         <Chip label="Nhân sự" active={tab === 'users'} onPress={() => setTab('users')} />
+        <Chip label="Phòng" active={tab === 'rooms'} onPress={() => setTab('rooms')} />
         <Chip label="Xếp ca" active={tab === 'shifts'} onPress={() => setTab('shifts')} />
         <Chip label="Giá phòng" active={tab === 'prices'} onPress={() => setTab('prices')} />
         <Chip label="Nhật ký" active={tab === 'audit'} onPress={() => setTab('audit')} />
       </Row>
       {tab === 'users' ? <UsersTab /> : null}
+      {tab === 'rooms' ? <RoomsTab /> : null}
       {tab === 'shifts' ? <ShiftsTab /> : null}
       {tab === 'prices' ? <PricesTab /> : null}
       {tab === 'audit' ? <AuditTab /> : null}
@@ -243,6 +245,50 @@ function ShiftsTab() {
           {s.status === 'scheduled' ? (
             <Button title="Xóa ca" variant="ghost" onPress={() => confirm('Xóa ca?', '', () => run(async () => { await del(`/shifts/${s.id}`); await shifts.reload(); }), true)} />
           ) : null}
+        </Card>
+      ))}
+    </>
+  );
+}
+
+function RoomsTab() {
+  const { busy, run } = useAction();
+  const types = useGet<{ room_types: RoomType[] }>('/rooms/types');
+  const rooms = useGet<{ rooms: { id: string; code: string; status: string; room_type: string; capacity: number }[] }>('/rooms');
+  const [code, setCode] = useState('');
+  const [typeId, setTypeId] = useState('');
+  const tid = typeId || types.data?.room_types[0]?.id || '';
+  return (
+    <>
+      <H>Thêm phòng mới</H>
+      <Card>
+        <Field label="Mã phòng (ví dụ: P09)" value={code} onChangeText={setCode} autoCapitalize="characters" maxLength={20} />
+        <T muted>Loại phòng</T>
+        <Row style={{ flexWrap: 'wrap', marginTop: 8, marginBottom: 12 }}>
+          {types.data?.room_types.map(t => (
+            <Chip key={t.id} label={`${t.name} · ${t.capacity} người · ${money(t.price_per_hour)}/giờ`} active={tid === t.id} onPress={() => setTypeId(t.id)} />
+          ))}
+        </Row>
+        <Button
+          title="Thêm phòng"
+          loading={busy}
+          disabled={!code.trim() || !tid}
+          onPress={() =>
+            run(async () => {
+              await post('/rooms', { code: code.trim().toUpperCase(), room_type_id: tid });
+              setCode('');
+              await rooms.reload();
+            }, 'Đã thêm phòng mới.')
+          }
+        />
+      </Card>
+      <H>Danh sách phòng ({rooms.data?.rooms.length ?? 0})</H>
+      {rooms.data?.rooms.map(r => (
+        <Card key={r.id}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <T bold>{r.code} · {r.room_type}</T>
+            <T muted>{r.capacity} người · {ROOM_STATUS[r.status]}</T>
+          </Row>
         </Card>
       ))}
     </>
