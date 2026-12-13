@@ -3,8 +3,11 @@ import { z } from 'zod';
 import {
   hashPassword, verifyPassword, signAccess, issueRefresh, sha256, publicUser, authenticate,
 } from '../auth.js';
-import { badRequest, conflict, unauthorized, uuid, nowIso, parse } from '../errors.js';
+import { badRequest, conflict, unauthorized, tooMany, uuid, nowIso, parse } from '../errors.js';
 import { audit } from '../audit.js';
+
+const MAX_LOGIN_FAILS = 5;
+const LOCK_MINUTES = 15;
 
 const passwordRule = z.string().min(8, 'Mật khẩu tối thiểu 8 ký tự').max(100);
 const phoneRule = z.string().regex(/^[0-9+\s-]{8,15}$/, 'Số điện thoại không hợp lệ');
@@ -40,14 +43,41 @@ export default function authRoutes(db) {
 
   r.post('/login', (req, res) => {
     const b = parse(z.object({ email: z.string().email(), password: z.string().min(1) }), req.body);
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(b.email.toLowerCase());
+    const email = b.email.toLowerCase();
+    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    const lockMsg = (until) =>
+      `Bạn đã nhập sai quá ${MAX_LOGIN_FAILS} lần. Vui lòng thử lại sau ${Math.max(1, Math.ceil((Date.parse(until) - Date.now()) / 60000))} phút.`;
+
+    // Đang bị khóa: không kiểm tra mật khẩu, kể cả khi nhập đúng (tính theo email, cả email không tồn tại)
+    const att = db.prepare('SELECT * FROM login_attempts WHERE email = ?').get(email);
+    if (att?.locked_until) {
+      if (att.locked_until > nowIso()) {
+        audit(db, { user: user ? { id: user.id } : null, ip: req.ip }, 'auth.login_blocked', 'user', user?.id ?? null, { email });
+        throw tooMany(lockMsg(att.locked_until));
+      }
+      db.prepare('DELETE FROM login_attempts WHERE email = ?').run(email); // hết hạn khóa, đếm lại từ đầu
+    }
+
     const ok = user && user.active && verifyPassword(b.password, user.password_hash);
     if (!ok) {
       audit(db, { user: user ? { id: user.id } : null, ip: req.ip }, 'auth.login_failed', 'user', user?.id ?? null, {
         email: b.email,
       });
-      throw unauthorized('Sai email hoặc mật khẩu');
+      const fails = (att && !(att.locked_until && att.locked_until <= nowIso()) ? att.fails : 0) + 1;
+      if (fails >= MAX_LOGIN_FAILS) {
+        const until = new Date(Date.now() + LOCK_MINUTES * 60000).toISOString();
+        db.prepare(
+          'INSERT INTO login_attempts (email, fails, locked_until) VALUES (?,?,?) ON CONFLICT(email) DO UPDATE SET fails = excluded.fails, locked_until = excluded.locked_until',
+        ).run(email, fails, until);
+        audit(db, { user: user ? { id: user.id } : null, ip: req.ip }, 'auth.login_locked', 'user', user?.id ?? null, { email });
+        throw tooMany(lockMsg(until));
+      }
+      db.prepare(
+        'INSERT INTO login_attempts (email, fails, locked_until) VALUES (?,?,NULL) ON CONFLICT(email) DO UPDATE SET fails = excluded.fails, locked_until = NULL',
+      ).run(email, fails);
+      throw unauthorized(`Sai mật khẩu. Còn ${MAX_LOGIN_FAILS - fails} lần thử.`);
     }
+    db.prepare('DELETE FROM login_attempts WHERE email = ?').run(email);
     audit(db, { user, ip: req.ip }, 'auth.login', 'user', user.id);
     res.json({
       user: publicUser(user),

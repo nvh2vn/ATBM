@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation';
 import { useAuth } from '../AuthContext';
+import { errorMessage } from '../api';
 import { Button, Card, Field, Screen, T, useAction } from '../ui';
 import { colors } from '../theme';
 
@@ -17,16 +18,31 @@ function Brand() {
 
 export function LoginScreen({ navigation }: NativeStackScreenProps<RootStackParamList, 'Login'>) {
   const { login } = useAuth();
-  const { busy, run } = useAction();
+  const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+
+  // Lỗi đăng nhập hiện ngay dưới ô mật khẩu, không dùng hộp thoại
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await login(email, password);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Screen>
       <Brand />
       <Card>
-        <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" placeholder="ban@email.com" />
-        <Field label="Mật khẩu" value={password} onChangeText={setPassword} secureTextEntry placeholder="••••••••" />
-        <Button title="Đăng nhập" loading={busy} disabled={!email || !password} onPress={() => run(() => login(email, password))} />
+        <Field label="Email" value={email} onChangeText={v => { setEmail(v); setError(''); }} keyboardType="email-address" placeholder="ban@email.com" />
+        <Field label="Mật khẩu" value={password} onChangeText={v => { setPassword(v); setError(''); }} secureTextEntry placeholder="••••••••" />
+        {error ? <T color={colors.danger} size={13} style={{ marginTop: -6, marginBottom: 10 }}>{error}</T> : null}
+        <Button title="Đăng nhập" loading={busy} disabled={!email || !password} onPress={submit} />
         <Button title="Chưa có tài khoản? Đăng ký" variant="ghost" onPress={() => navigation.navigate('Register')} />
       </Card>
     </Screen>

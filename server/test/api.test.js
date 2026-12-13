@@ -40,6 +40,24 @@ test('đăng nhập sai bị từ chối, không có token bị 401', async () =
   assert.equal((await api('GET', '/rooms', { token: 'abc.def.ghi' })).status, 401);
 });
 
+test('sai mật khẩu 5 lần thì bị khóa 15 phút, kể cả khi nhập đúng', async () => {
+  const email = DEMO.customer.email;
+  const bad = { email, password: 'sai-mat-khau' };
+  for (let i = 1; i <= 4; i++) {
+    const r = await api('POST', '/auth/login', { body: bad });
+    assert.equal(r.status, 401);
+    assert.match(r.body.error, new RegExp(`Còn ${5 - i} lần`));
+  }
+  const fifth = await api('POST', '/auth/login', { body: bad });
+  assert.equal(fifth.status, 429);
+  assert.match(fifth.body.error, /15 phút/);
+  assert.equal((await api('POST', '/auth/login', { body: DEMO.customer })).status, 429); // đúng mật khẩu vẫn bị chặn
+  // hết thời gian khóa thì đăng nhập lại được và bộ đếm được xóa
+  db.prepare('UPDATE login_attempts SET locked_until = ? WHERE email = ?').run(new Date(Date.now() - 1000).toISOString(), email);
+  assert.equal((await api('POST', '/auth/login', { body: DEMO.customer })).status, 200);
+  assert.equal(db.prepare('SELECT 1 FROM login_attempts WHERE email = ?').get(email), undefined);
+});
+
 test('đăng ký khách mới, trùng email bị 409, mật khẩu yếu bị 400', async () => {
   const u = { full_name: 'Khách Mới', email: 'moi@musicbox.test', password: 'Matkhau123' };
   const r = await api('POST', '/auth/register', { body: u });

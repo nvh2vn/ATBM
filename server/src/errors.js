@@ -13,6 +13,7 @@ export const unauthorized = (m = 'Chưa đăng nhập') => new HttpError(401, m)
 export const forbidden = (m = 'Không đủ quyền') => new HttpError(403, m);
 export const notFound = (m = 'Không tìm thấy') => new HttpError(404, m);
 export const conflict = (m) => new HttpError(409, m);
+export const tooMany = (m) => new HttpError(429, m);
 
 export const uuid = () => randomUUID();
 export const nowIso = () => new Date().toISOString();
