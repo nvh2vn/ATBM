@@ -4,6 +4,7 @@ import { patch, post } from '../api';
 import type { User } from '../types';
 import { Button, Card, Field, H, KV, Screen, T, confirm, useAction } from '../ui';
 import { ROLE_LABEL } from '../format';
+import { colors } from '../theme';
 
 export function ProfileScreen() {
   const { user, logout, setUser } = useAuth();
@@ -12,6 +13,7 @@ export function ProfileScreen() {
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [oldPw, setOldPw] = useState('');
   const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
 
   if (!user) {
     return null;
@@ -45,16 +47,19 @@ export function ProfileScreen() {
       <Card>
         <Field label="Mật khẩu hiện tại" value={oldPw} onChangeText={setOldPw} secureTextEntry />
         <Field label="Mật khẩu mới (tối thiểu 8 ký tự)" value={newPw} onChangeText={setNewPw} secureTextEntry />
+        <Field label="Xác nhận mật khẩu mới" value={confirmPw} onChangeText={setConfirmPw} secureTextEntry />
+        {confirmPw.length > 0 && confirmPw !== newPw ? <T color={colors.danger} size={12} style={{ marginBottom: 10 }}>Mật khẩu xác nhận không khớp.</T> : null}
         <Button
           title="Đổi mật khẩu"
           variant="secondary"
           loading={busy}
-          disabled={!oldPw || newPw.length < 8}
+          disabled={!oldPw || newPw.length < 8 || confirmPw !== newPw}
           onPress={() =>
             run(async () => {
               await post('/auth/change-password', { old_password: oldPw, new_password: newPw });
               setOldPw('');
               setNewPw('');
+              setConfirmPw('');
               await logout();
             }, 'Đã đổi mật khẩu. Vui lòng đăng nhập lại.')
           }

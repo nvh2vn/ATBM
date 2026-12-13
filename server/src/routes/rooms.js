@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireRole } from '../auth.js';
 import { badRequest, conflict, notFound, uuid, parse } from '../errors.js';
 import { audit } from '../audit.js';
-import { computeAmount } from '../pricing.js';
+import { computeAmount, PENDING_HOLD_MINUTES } from '../pricing.js';
 import { getRules, isRoomFree } from '../services.js';
 
 const iso = z.string().datetime({ offset: true });
@@ -111,6 +111,34 @@ export default function roomRoutes(db) {
         price_estimate: computeAmount(x.price_per_hour, Date.parse(s), Date.parse(e), rules),
       }));
     res.json({ rooms: out });
+  });
+
+  // Lịch kín/trống của từng phòng trong một khung giờ (chỉ trả khoảng thời gian, không lộ thông tin khách)
+  r.get('/schedule', (req, res) => {
+    const q = parse(z.object({ start: iso, end: iso }), req.query);
+    const s = new Date(q.start).toISOString();
+    const e = new Date(q.end).toISOString();
+    if (e <= s) throw badRequest('Thời gian kết thúc phải sau thời gian bắt đầu');
+    const holdCutoff = new Date(Date.now() - PENDING_HOLD_MINUTES * 60000).toISOString();
+    const rooms = db
+      .prepare(
+        `SELECT r.id, r.code, r.status, rt.name AS room_type, rt.capacity, rt.price_per_hour
+         FROM rooms r JOIN room_types rt ON rt.id = r.room_type_id ORDER BY r.code`,
+      )
+      .all();
+    const busy = db
+      .prepare(
+        `SELECT room_id, start_at, end_at FROM bookings
+         WHERE start_at < ? AND end_at > ?
+           AND (status IN ('confirmed','checked_in') OR (status = 'pending' AND created_at > ?))`,
+      )
+      .all(e, s, holdCutoff);
+    res.json({
+      rooms: rooms.map((x) => ({
+        ...x,
+        busy: busy.filter((b) => b.room_id === x.id).map((b) => ({ start_at: b.start_at, end_at: b.end_at })),
+      })),
+    });
   });
 
   // Sơ đồ phòng cho nhân viên: kèm phiên đang hát
